@@ -5,7 +5,8 @@
 ## Current status
 
 - Günlük on `main`, sideloaded on the A23 (`:app:installDebug`, `com.burha.fundhelper`). Do **not** uninstall.
-- PR #60 (open): AGP 9.5.1 / Gradle 9.6.0 + instrumented tests. `:app:connectedInstrumentedAndroidTest` passes 2/2 on the `Medium_Phone_API_37.0` AVD (SDK `D:nd-sdk`); tests install only `com.burha.fundhelper.test`. A23 smoke check on the AGP 9 build is still pending.
+- `main` is on AGP 9.5.1 / Gradle 9.6.0 with instrumented tests (`:app:connectedInstrumentedAndroidTest`, 2 tests, install only `com.burha.fundhelper.test`). Local AVD `Medium_Phone_API_37.0` (SDK `D:nd-sdk`). A23 smoke check on the AGP 9 build is still pending.
+- CI: `ci.yml` runs unit tests on every PR. Emulator tests (`instrumented.yml`, API 34) run only on demand: `run-instrumented` PR label or Actions → Run workflow. First run passed in ~5 min.
 - Issue #26 QA passed on device: empty state (**Henüz olay yok.**); airplane refresh → **HATA** with network detail; snackbar + **Yeniden dene** unchanged; **Temizle**; process kill clears the session log.
 
 ## Next

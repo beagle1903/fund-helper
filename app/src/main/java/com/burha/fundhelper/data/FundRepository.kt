@@ -323,6 +323,7 @@ class FundRepository @Inject constructor(
 }
 
 private fun FundSnapshot.replacingPriceWindow(from: FundSnapshot) = copy(
+    returns = (returns - ReturnKeys.D1) + from.returns,
     price = from.price,
     priceDate = from.priceDate,
     payCount = from.payCount,
@@ -332,6 +333,9 @@ private fun FundSnapshot.replacingPriceWindow(from: FundSnapshot) = copy(
 )
 
 private fun FundSnapshot.keepingPriceWindow(from: FundSnapshot?) = copy(
+    returns = from?.returns?.get(ReturnKeys.D1)
+        ?.let { mapOf(ReturnKeys.D1 to it) + returns }
+        ?: returns,
     price = price ?: from?.price,
     priceDate = priceDate ?: from?.priceDate,
     payCount = payCount ?: from?.payCount,

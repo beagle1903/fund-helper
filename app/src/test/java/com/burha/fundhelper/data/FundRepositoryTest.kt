@@ -558,6 +558,53 @@ class FundRepositoryTest {
     }
 
     @Test
+    fun refresh_stores_catalog_returns_and_one_day_return() = runTest {
+        val (repository, _, _) = repo(tefas = oneDayTefas())
+        repository.follow("AAK")
+        repository.refreshFollowed(force = true)
+        assertEquals(catalogReturns + (ReturnKeys.D1 to 4.0), storedReturns(repository))
+    }
+
+    @Test
+    fun refresh_price_row_without_previous_day_removes_stored_one_day_return() = runTest {
+        val tefas = oneDayTefas()
+        val (repository, _, _) = repo(tefas = tefas)
+        repository.follow("AAK")
+        repository.refreshFollowed(force = true)
+        // Fund missing from the catalog: the stored snapshot, 1D included, is the merge base.
+        tefas.catalog = emptyList()
+        tefas.prices = listOf(aakPriced.copy(returns = emptyMap()))
+        repository.refreshFollowed(force = true)
+        assertEquals(catalogReturns, storedReturns(repository))
+    }
+
+    @Test
+    fun one_day_return_is_kept_without_a_price_row() = runTest {
+        val tefas = oneDayTefas()
+        val (repository, _, _) = repo(tefas = tefas)
+        val expected = catalogReturns + (ReturnKeys.D1 to 4.0)
+        repository.follow("AAK")
+        repository.refreshFollowed(force = true)
+        tefas.prices = emptyList()
+        repository.refreshFollowed(force = true)
+        assertEquals(expected, storedReturns(repository))
+        repository.search("AAK")
+        assertEquals(expected, storedReturns(repository))
+        repository.followAll(listOf("AAK"))
+        assertEquals(expected, storedReturns(repository))
+    }
+
+    private val catalogReturns = mapOf(ReturnKeys.M1 to 1.25, ReturnKeys.YTD to 8.0)
+
+    private fun oneDayTefas() = FakeTefasClient(
+        catalog = listOf(aak.copy(returns = catalogReturns)),
+        prices = listOf(aakPriced.copy(returns = mapOf(ReturnKeys.D1 to 4.0))),
+    )
+
+    private suspend fun storedReturns(repository: FundRepository) =
+        repository.observeFund("AAK").first()?.snapshot?.returns
+
+    @Test
     fun search_batches_previous_snapshots_via_getByCodes() = runTest {
         val snapshots = FakeSnapshotDao()
         val (repository, _, _) = repo(snapshots = snapshots)

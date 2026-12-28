@@ -1,5 +1,6 @@
 package com.burha.fundhelper.ui
 
+import com.burha.fundhelper.domain.ReturnKeys
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -11,6 +12,12 @@ class UiFormatTest {
         assertEquals("${formatNumber(-50.0)}%", formatSignedPercent(-50.0, "—"))
         assertEquals("0%", formatSignedPercent(0.0, "—"))
         assertEquals("—", formatSignedPercent(null, "—"))
+    }
+
+    @Test
+    fun period_labels_for_day_and_year_to_date() {
+        assertEquals("1 gün", periodLabel(ReturnKeys.D1))
+        assertEquals("Yılbaşından beri", periodLabel(ReturnKeys.YTD))
     }
 
     @Test

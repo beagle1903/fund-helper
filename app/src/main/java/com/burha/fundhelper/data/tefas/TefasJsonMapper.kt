@@ -3,6 +3,7 @@ package com.burha.fundhelper.data.tefas
 import com.burha.fundhelper.domain.FundKind
 import com.burha.fundhelper.domain.FundSnapshot
 import com.burha.fundhelper.domain.ReturnKeys
+import com.burha.fundhelper.domain.percentChange
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -28,6 +29,7 @@ object TefasJsonMapper {
                 putIfPresent(ReturnKeys.M3, row.double("getiri3a"))
                 putIfPresent(ReturnKeys.M6, row.double("getiri6a"))
                 putIfPresent(ReturnKeys.M12, row.double("getiri1y"))
+                putIfPresent(ReturnKeys.YTD, row.double("getiriyb"))
                 putIfPresent(ReturnKeys.M36, row.double("getiri3y"))
                 putIfPresent(ReturnKeys.M60, row.double("getiri5y"))
             }
@@ -78,7 +80,9 @@ object TefasJsonMapper {
                 kind = FundKind.YAT,
                 price = latest.price,
                 priceDate = latestDate,
-                returns = emptyMap(),
+                returns = buildMap {
+                    putIfPresent(ReturnKeys.D1, percentChange(latest.price, previous?.price))
+                },
                 fundType = null,
                 risk = null,
                 fees = emptyList(),

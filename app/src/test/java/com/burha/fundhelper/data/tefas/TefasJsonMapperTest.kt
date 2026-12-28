@@ -31,6 +31,21 @@ class TefasJsonMapperTest {
     }
 
     @Test
+    fun parses_year_to_date_return_when_present() {
+        val funds = TefasJsonMapper.parseCatalog(fixture("yat-catalog.json"))
+        assertEquals(8.0, funds.single { it.code == "AAK" }.returns[ReturnKeys.YTD])
+        assertNull(funds.single { it.code == "AAL" }.returns[ReturnKeys.YTD])
+    }
+
+    @Test
+    fun derives_one_day_return_only_when_a_previous_priced_day_exists() {
+        val funds = TefasJsonMapper.parseLatestPrices(fixture("yat-prices.json"))
+        val oneDay = requireNotNull(funds.single { it.code == "AAK" }.returns[ReturnKeys.D1])
+        assertEquals(4.0005, oneDay, 0.0001)
+        assertTrue(funds.single { it.code == "BBB" }.returns.isEmpty())
+    }
+
+    @Test
     fun parses_latest_nonzero_price_per_code() {
         val funds = TefasJsonMapper.parseLatestPrices(fixture("yat-prices.json"))
         val aak = funds.single { it.code == "AAK" }

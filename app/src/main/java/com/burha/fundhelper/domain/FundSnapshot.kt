@@ -30,10 +30,11 @@ object ReturnKeys {
     const val M3 = "3M"
     const val M6 = "6M"
     const val M12 = "12M"
+    const val YTD = "YTD"
     const val M36 = "36M"
     const val M60 = "60M"
 
-    val DISPLAY_ORDER = listOf(M1, D1, M3, M6, M12, M36, M60)
+    val DISPLAY_ORDER = listOf(M1, D1, M3, M6, M12, YTD, M36, M60)
 
     fun headline(returns: Map<String, Double>): Pair<String, Double>? {
         for (key in DISPLAY_ORDER) {

@@ -15,6 +15,7 @@ fun periodLabel(period: String?): String = when (period) {
     "3M" -> "3 ay"
     "6M" -> "6 ay"
     "12M" -> "12 ay"
+    "YTD" -> "Yılbaşından beri"
     "36M" -> "36 ay"
     "60M" -> "60 ay"
     else -> period.orEmpty()

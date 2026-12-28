@@ -5,8 +5,9 @@
 ## Current status
 
 - Günlük on `main`, sideloaded on the A23 (`:app:installDebug`, `com.burha.fundhelper`). Do **not** uninstall.
-- `main` is on AGP 9.5.3 / Gradle 9.6.0 with instrumented tests (`:app:connectedInstrumentedAndroidTest`, 2 tests, install only `com.burha.fundhelper.test`). No local AVD at the moment (SDK `D:/and-sdk`); use the on-demand CI run. A23 smoke check on the AGP 9 build is still pending.
+- `main` is on AGP 9.5.3 / Gradle 9.6.0 with instrumented tests (`:app:connectedInstrumentedAndroidTest`, 3 tests, install only `com.burha.fundhelper.test`). No local AVD at the moment (SDK `D:/and-sdk`); use the on-demand CI run. A23 smoke check on the AGP 9 build is still pending.
 - CI: `ci.yml` runs unit tests on every PR. Emulator tests (`instrumented.yml`, API 34) run only on demand: `run-instrumented` PR label or Actions → Run workflow. First run passed in ~5 min.
+- Issue #49: detail lists **1 gün** (from the last two priced days) and **Yılbaşından beri** (`getiriyb`). Not yet looked at on the A23.
 - Issue #26 QA passed on device: empty state (**Henüz olay yok.**); airplane refresh → **HATA** with network detail; snackbar + **Yeniden dene** unchanged; **Temizle**; process kill clears the session log.
 
 ## Next

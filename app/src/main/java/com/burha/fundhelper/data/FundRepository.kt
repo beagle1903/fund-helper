@@ -56,6 +56,13 @@ class FundRepository @Inject constructor(
 ) {
     private var catalogMemory: List<FundSnapshot>? = null
     private val refreshMutex = Mutex()
+
+    /**
+     * Held around each read-merge-upsert of snapshots, because an upsert replaces the whole row.
+     * Never hold it during a TEFAS call. [refreshFollowed] takes it inside [refreshMutex]; never
+     * take [refreshMutex] while holding this one.
+     */
+    private val snapshotWriteMutex = Mutex()
     @Volatile private var lastRefresh: LastRefresh? = null
 
     fun observeWatchlist(): Flow<List<WatchlistRow>> = followDao.observeFollowed().map { rows ->
@@ -87,10 +94,32 @@ class FundRepository @Inject constructor(
         )
     }
 
+    /**
+     * Makes sure Room has a row for [code], so [observeFund] can show a fund opened from search.
+     * TEFAS is asked only when there is neither a stored row nor a catalog in memory. A stored
+     * `fetchedAt` is kept: the catalog brings no price, so it must not look freshly fetched.
+     */
+    suspend fun ensureSnapshot(code: String) {
+        if (catalogMemory == null && snapshotDao.get(code) != null) return
+        val listing = try {
+            loadCatalog(refetch = false).firstOrNull { it.code == code }
+        } catch (_: TefasFetchException) {
+            null // Already logged by loadCatalog; without a row, detail shows its not-found state.
+        } ?: return
+        snapshotWriteMutex.withLock {
+            // Read after the load: a refresh may have stored a priced row in the meantime.
+            val stored = snapshotDao.get(code)?.let(SnapshotMapper::toDomain)
+            val merged = listing.mergedForDisplay(stored, clock.nowMillis())
+            if (merged != stored) snapshotDao.upsertAll(listOf(SnapshotMapper.toEntity(merged)))
+        }
+    }
+
     suspend fun follow(code: String) {
         followDao.insert(FollowEntity(code))
         events.append(AppEventLevel.Info, AppEventKind.FollowAdded, detail = code)
         persistBackup()
+        // Never a TEFAS call of its own: without a catalog, the next refresh writes the row.
+        if (catalogMemory != null) ensureSnapshot(code)
     }
 
     suspend fun unfollow(code: String) {
@@ -119,19 +148,21 @@ class FundRepository @Inject constructor(
             }
             val now = clock.nowMillis()
             resolved.forEach { fund -> followDao.insert(FollowEntity(fund.code)) }
-            val merged = resolved.map { listing ->
-                val previous = snapshotDao.get(listing.code)?.let(SnapshotMapper::toDomain)
-                listing.copy(
-                    price = listing.price ?: previous?.price,
-                    priceDate = listing.priceDate ?: previous?.priceDate,
-                    name = listing.name.takeIf { it.isNotBlank() } ?: previous?.name ?: listing.name,
-                    fundType = listing.fundType ?: previous?.fundType,
-                    risk = listing.risk ?: previous?.risk,
-                    returns = listing.returns.takeIf { it.isNotEmpty() } ?: previous?.returns ?: listing.returns,
-                    fetchedAt = now,
-                ).keepingPriceWindow(previous)
+            snapshotWriteMutex.withLock {
+                val merged = resolved.map { listing ->
+                    val previous = snapshotDao.get(listing.code)?.let(SnapshotMapper::toDomain)
+                    listing.copy(
+                        price = listing.price ?: previous?.price,
+                        priceDate = listing.priceDate ?: previous?.priceDate,
+                        name = listing.name.takeIf { it.isNotBlank() } ?: previous?.name ?: listing.name,
+                        fundType = listing.fundType ?: previous?.fundType,
+                        risk = listing.risk ?: previous?.risk,
+                        returns = listing.returns.takeIf { it.isNotEmpty() } ?: previous?.returns ?: listing.returns,
+                        fetchedAt = now,
+                    ).keepingPriceWindow(previous)
+                }
+                snapshotDao.upsertAll(merged.map(SnapshotMapper::toEntity))
             }
-            snapshotDao.upsertAll(merged.map(SnapshotMapper::toEntity))
             events.append(
                 AppEventLevel.Info,
                 AppEventKind.FollowAll,
@@ -172,8 +203,8 @@ class FundRepository @Inject constructor(
                     .associateBy { it.code }
                 matches.map { match ->
                     val previous = previousByCode[match.code]?.let(SnapshotMapper::toDomain)
-                    match.copy(fetchedAt = now).keepingPriceWindow(previous)
-                }.also { snapshotDao.upsertAll(it.map(SnapshotMapper::toEntity)) }
+                    match.mergedForDisplay(previous, now)
+                }
             }
             events.append(
                 AppEventLevel.Info,
@@ -225,25 +256,27 @@ class FundRepository @Inject constructor(
                 )
                 throw e
             }
-            val merged = codes.mapNotNull { code ->
-                val listing = catalog[code]
-                val priceRow = prices[code]
-                val previous = snapshotDao.get(code)?.let(SnapshotMapper::toDomain)
-                val base = listing ?: previous ?: priceRow ?: return@mapNotNull null
-                val catalogMerged = base.copy(
-                    name = listing?.name?.takeIf { it.isNotBlank() } ?: base.name,
-                    fundType = listing?.fundType ?: base.fundType,
-                    risk = listing?.risk ?: base.risk,
-                    returns = listing?.returns?.takeIf { it.isNotEmpty() } ?: base.returns,
-                )
-                val withWindow = if (priceRow != null) {
-                    catalogMerged.replacingPriceWindow(priceRow)
-                } else {
-                    catalogMerged.keepingPriceWindow(previous)
+            snapshotWriteMutex.withLock {
+                val merged = codes.mapNotNull { code ->
+                    val listing = catalog[code]
+                    val priceRow = prices[code]
+                    val previous = snapshotDao.get(code)?.let(SnapshotMapper::toDomain)
+                    val base = listing ?: previous ?: priceRow ?: return@mapNotNull null
+                    val catalogMerged = base.copy(
+                        name = listing?.name?.takeIf { it.isNotBlank() } ?: base.name,
+                        fundType = listing?.fundType ?: base.fundType,
+                        risk = listing?.risk ?: base.risk,
+                        returns = listing?.returns?.takeIf { it.isNotEmpty() } ?: base.returns,
+                    )
+                    val withWindow = if (priceRow != null) {
+                        catalogMerged.replacingPriceWindow(priceRow)
+                    } else {
+                        catalogMerged.keepingPriceWindow(previous)
+                    }
+                    withWindow.copy(fetchedAt = now)
                 }
-                withWindow.copy(fetchedAt = now)
+                snapshotDao.upsertAll(merged.map(SnapshotMapper::toEntity))
             }
-            snapshotDao.upsertAll(merged.map(SnapshotMapper::toEntity))
             Result.success(Unit)
         } catch (e: TefasFetchException) {
             Result.failure(e)
@@ -331,6 +364,9 @@ private fun FundSnapshot.replacingPriceWindow(from: FundSnapshot) = copy(
     investorCount = from.investorCount,
     prevInvestorCount = from.prevInvestorCount,
 )
+
+private fun FundSnapshot.mergedForDisplay(stored: FundSnapshot?, now: Long) =
+    copy(fetchedAt = stored?.fetchedAt ?: now).keepingPriceWindow(stored)
 
 private fun FundSnapshot.keepingPriceWindow(from: FundSnapshot?) = copy(
     returns = from?.returns?.get(ReturnKeys.D1)

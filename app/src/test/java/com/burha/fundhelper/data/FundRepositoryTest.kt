@@ -11,6 +11,7 @@ import com.burha.fundhelper.fakes.FakeTefasClient
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -184,6 +185,53 @@ class FundRepositoryTest {
         refresh.await()
         ensure.await()
         assertEquals(35.46, snapshots.get("AAK")?.price)
+    }
+
+    @Test
+    fun ensure_snapshot_does_not_overwrite_a_refresh_between_its_read_and_write() = runTest {
+        val (repository, tefas, snapshots) = repo()
+        repository.follow("AAK")
+        repository.search("AAK")
+        snapshots.nextGetHoldMs = 1_000L
+        val ensure = async { repository.ensureSnapshot("AAK") }
+        yield()
+        assertEquals(0L, snapshots.nextGetHoldMs) // ensureSnapshot has read and is paused.
+        val refresh = async { repository.refreshFollowed(force = true) }
+        ensure.await()
+        assertTrue(refresh.await().isSuccess)
+        assertEquals(1, tefas.priceCalls)
+        assertEquals(35.46, snapshots.get("AAK")?.price)
+    }
+
+    @Test
+    fun follow_all_does_not_overwrite_a_refresh_between_its_read_and_write() = runTest {
+        val (repository, _, snapshots) = repo()
+        repository.follow("AAK")
+        repository.search("AAK")
+        snapshots.nextGetHoldMs = 1_000L
+        val followAll = async { repository.followAll(listOf("AAK")) }
+        yield()
+        assertEquals(0L, snapshots.nextGetHoldMs)
+        val refresh = async { repository.refreshFollowed(force = true) }
+        followAll.await()
+        assertTrue(refresh.await().isSuccess)
+        assertEquals(35.46, snapshots.get("AAK")?.price)
+    }
+
+    @Test
+    fun ensure_snapshot_completes_while_a_refresh_waits_on_tefas() = runTest {
+        val (repository, tefas, snapshots) = repo()
+        repository.follow("AAK")
+        repository.search("ata")
+        tefas.catalogHoldMs = 1_000L
+        val refresh = async { repository.refreshFollowed(force = true) }
+        yield()
+        assertEquals(2, tefas.catalogCalls) // The refresh is waiting on its catalog call.
+        repository.ensureSnapshot("AAL")
+        assertNotNull(snapshots.get("AAL"))
+        assertTrue(refresh.isActive)
+        assertEquals(0, tefas.priceCalls)
+        assertTrue(refresh.await().isSuccess)
     }
 
     @Test

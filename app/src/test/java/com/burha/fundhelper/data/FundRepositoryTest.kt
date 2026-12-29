@@ -131,17 +131,78 @@ class FundRepositoryTest {
     }
 
     @Test
-    fun search_does_not_require_follow_and_upserts_matches_only() = runTest {
+    fun search_does_not_require_follow_and_writes_no_snapshots() = runTest {
         val (repository, tefas, snapshots) = repo()
         val outcome = repository.search("ata")
         assertTrue(outcome is SearchOutcome.Success)
         assertEquals(2, (outcome as SearchOutcome.Success).matches.size)
         assertEquals(1, tefas.catalogCalls)
-        assertNotNull(snapshots.get("AAK"))
-        assertNotNull(snapshots.get("AAL"))
+        assertEquals(0, snapshots.rowsWritten)
         assertTrue(repository.observeWatchlist().first().isEmpty())
         repository.search("AAK")
         assertEquals(1, tefas.catalogCalls)
+    }
+
+    @Test
+    fun search_leaves_fetched_at_of_followed_fund_unchanged() = runTest {
+        val clock = FakeClock(now = 1_000L)
+        val (repository, _, snapshots) = repo(clock = clock)
+        repository.follow("AAK")
+        repository.refreshFollowed(force = true)
+        clock.now = 9_000L
+        val outcome = repository.search("AAK") as SearchOutcome.Success
+        assertEquals(1_000L, outcome.matches.single().fetchedAt)
+        assertEquals(35.46, outcome.matches.single().price)
+        assertEquals(1_000L, snapshots.get("AAK")?.fetchedAt)
+        assertEquals(1_000L, repository.observeWatchlist().first().single().fetchedAt)
+    }
+
+    @Test
+    fun follow_from_search_creates_snapshot_row_with_name() = runTest {
+        val (repository, tefas, snapshots) = repo()
+        repository.search("ata")
+        repository.follow("AAK")
+        assertEquals(1, snapshots.rowsWritten)
+        assertEquals(aak.name, repository.observeWatchlist().first().single().name)
+        assertEquals(1, tefas.catalogCalls)
+    }
+
+    @Test
+    fun follow_without_catalog_does_not_hit_client() = runTest {
+        val (repository, tefas, _) = repo()
+        repository.follow("AAK")
+        assertEquals(0, tefas.catalogCalls)
+    }
+
+    @Test
+    fun ensure_snapshot_does_not_overwrite_a_refresh_that_finished_during_its_load() = runTest {
+        val tefas = FakeTefasClient(catalog = listOf(aak), prices = listOf(aakPriced), catalogHoldMs = 1_000L)
+        val (repository, _, snapshots) = repo(tefas)
+        repository.follow("AAK")
+        val refresh = async { repository.refreshFollowed(force = true) }
+        val ensure = async { repository.ensureSnapshot("AAK") }
+        refresh.await()
+        ensure.await()
+        assertEquals(35.46, snapshots.get("AAK")?.price)
+    }
+
+    @Test
+    fun ensure_snapshot_merges_catalog_and_keeps_price_window_and_fetched_at() = runTest {
+        val clock = FakeClock(now = 1_000L)
+        val tefas = oneDayTefas()
+        val (repository, _, snapshots) = repo(tefas = tefas, clock = clock)
+        repository.follow("AAK")
+        repository.refreshFollowed(force = true)
+        clock.now = 9_000L
+        tefas.catalog = listOf(aak.copy(returns = mapOf(ReturnKeys.M1 to 2.5)))
+        repository.search("AAK", refetchCatalog = true)
+        repository.ensureSnapshot("AAK")
+        assertEquals(mapOf(ReturnKeys.M1 to 2.5, ReturnKeys.D1 to 4.0), storedReturns(repository))
+        assertEquals(35.46, snapshots.get("AAK")?.price)
+        assertEquals(1_000L, snapshots.get("AAK")?.fetchedAt)
+        val written = snapshots.rowsWritten
+        repository.ensureSnapshot("AAK")
+        assertEquals(written, snapshots.rowsWritten)
     }
 
     @Test

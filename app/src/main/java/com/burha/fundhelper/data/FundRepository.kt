@@ -87,10 +87,30 @@ class FundRepository @Inject constructor(
         )
     }
 
+    /**
+     * Makes sure Room has a row for [code], so [observeFund] can show a fund opened from search.
+     * TEFAS is asked only when there is neither a stored row nor a catalog in memory. A stored
+     * `fetchedAt` is kept: the catalog brings no price, so it must not look freshly fetched.
+     */
+    suspend fun ensureSnapshot(code: String) {
+        if (catalogMemory == null && snapshotDao.get(code) != null) return
+        val listing = try {
+            loadCatalog(refetch = false).firstOrNull { it.code == code }
+        } catch (_: TefasFetchException) {
+            null // Already logged by loadCatalog; without a row, detail shows its not-found state.
+        } ?: return
+        // Read after the load: a refresh may have stored a priced row in the meantime.
+        val stored = snapshotDao.get(code)?.let(SnapshotMapper::toDomain)
+        val merged = listing.mergedForDisplay(stored, clock.nowMillis())
+        if (merged != stored) snapshotDao.upsertAll(listOf(SnapshotMapper.toEntity(merged)))
+    }
+
     suspend fun follow(code: String) {
         followDao.insert(FollowEntity(code))
         events.append(AppEventLevel.Info, AppEventKind.FollowAdded, detail = code)
         persistBackup()
+        // Never a TEFAS call of its own: without a catalog, the next refresh writes the row.
+        if (catalogMemory != null) ensureSnapshot(code)
     }
 
     suspend fun unfollow(code: String) {
@@ -172,8 +192,8 @@ class FundRepository @Inject constructor(
                     .associateBy { it.code }
                 matches.map { match ->
                     val previous = previousByCode[match.code]?.let(SnapshotMapper::toDomain)
-                    match.copy(fetchedAt = now).keepingPriceWindow(previous)
-                }.also { snapshotDao.upsertAll(it.map(SnapshotMapper::toEntity)) }
+                    match.mergedForDisplay(previous, now)
+                }
             }
             events.append(
                 AppEventLevel.Info,
@@ -331,6 +351,9 @@ private fun FundSnapshot.replacingPriceWindow(from: FundSnapshot) = copy(
     investorCount = from.investorCount,
     prevInvestorCount = from.prevInvestorCount,
 )
+
+private fun FundSnapshot.mergedForDisplay(stored: FundSnapshot?, now: Long) =
+    copy(fetchedAt = stored?.fetchedAt ?: now).keepingPriceWindow(stored)
 
 private fun FundSnapshot.keepingPriceWindow(from: FundSnapshot?) = copy(
     returns = from?.returns?.get(ReturnKeys.D1)

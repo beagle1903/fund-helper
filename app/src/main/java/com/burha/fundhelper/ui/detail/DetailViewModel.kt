@@ -32,6 +32,7 @@ class DetailViewModel @Inject constructor(
 
     init {
         viewModelScope.launch {
+            funds.ensureSnapshot(fundCode)
             funds.observeFund(fundCode).collect { detail ->
                 _state.update { it.copy(detail = detail, loaded = true) }
             }

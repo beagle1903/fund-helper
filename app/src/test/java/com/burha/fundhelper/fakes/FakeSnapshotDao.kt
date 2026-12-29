@@ -14,9 +14,13 @@ class FakeSnapshotDao : SnapshotDao {
     var getByCodesCalls: Int = 0
         private set
 
+    var rowsWritten: Int = 0
+        private set
+
     fun observeAll(): Flow<Map<String, SnapshotEntity>> = rows
 
     override suspend fun upsertAll(entities: List<SnapshotEntity>) {
+        rowsWritten += entities.size
         rows.value = rows.value + entities.associateBy { it.code }
     }
 
